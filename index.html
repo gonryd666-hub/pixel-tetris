@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0c101a">
+<title>Pixel Tetris</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0c101a;
+    touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;}
+  canvas{display:block;width:100vw;height:100vh;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+const GRID_W = 10, GRID_H = 20;
+const COLORS = [
+  [235,25,45],[35,205,55],[25,95,225],[235,200,25],
+  [235,115,15],[195,35,215],[25,185,215]
+];
+const SHAPES = [
+  [[1,1,1,1]],
+  [[1,1],[1,1]],
+  [[0,1,0],[1,1,1]],
+  [[0,1,1],[1,1,0]],
+  [[1,1,0],[0,1,1]],
+  [[1,0,0],[1,1,1]],
+  [[0,0,1],[1,1,1]]
+];
+const PANEL_BG = "#000000";
+const PANEL_BG_PRESSED = "#00230c";
+const TEXT_GREEN = "#50ff6e";
+
+const DAS_DELAY = 0.13, DAS_REPEAT = 0.06, HOLD_HARD_DROP = 0.15, MOVE_SFX_COOLDOWN = 0.045;
+
+const FONT = {
+ ' ':["00000","00000","00000","00000","00000","00000","00000"],
+ '0':["01110","10001","10011","10101","11001","10001","01110"],
+ '1':["00100","01100","00100","00100","00100","00100","01110"],
+ '2':["01110","10001","00001","00110","01000","10000","11111"],
+ '3':["11110","00001","00001","01110","00001","00001","11110"],
+ '4':["00010","00110","01010","10010","11111","00010","00010"],
+ '5':["11111","10000","11110","00001","00001","10001","01110"],
+ '6':["00110","01000","10000","11110","10001","10001","01110"],
+ '7':["11111","00001","00010","00100","01000","01000","01000"],
+ '8':["01110","10001","10001","01110","10001","10001","01110"],
+ '9':["01110","10001","10001","01111","00001","00010","01100"],
+ 'A':["01110","10001","10001","11111","10001","10001","10001"],
+ 'B':["11110","10001","10001","11110","10001","10001","11110"],
+ 'C':["01110","10001","10000","10000","10000","10001","01110"],
+ 'D':["11110","10001","10001","10001","10001","10001","11110"],
+ 'E':["11111","10000","10000","11110","10000","10000","11111"],
+ 'F':["11111","10000","10000","11110","10000","10000","10000"],
+ 'G':["01110","10001","10000","10111","10001","10001","01111"],
+ 'H':["10001","10001","10001","11111","10001","10001","10001"],
+ 'I':["01110","00100","00100","00100","00100","00100","01110"],
+ 'J':["00111","00010","00010","00010","00010","10010","01100"],
+ 'K':["10001","10010","10100","11000","10100","10010","10001"],
+ 'L':["10000","10000","10000","10000","10000","10000","11111"],
+ 'M':["10001","11011","10101","10101","10001","10001","10001"],
+ 'N':["10001","11001","10101","10011","10001","10001","10001"],
+ 'O':["01110","10001","10001","10001","10001","10001","01110"],
+ 'P':["11110","10001","10001","11110","10000","10000","10000"],
+ 'Q':["01110","10001","10001","10001","10101","10010","01101"],
+ 'R':["11110","10001","10001","11110","10100","10010","10001"],
+ 'S':["01111","10000","10000","01110","00001","00001","11110"],
+ 'T':["11111","00100","00100","00100","00100","00100","00100"],
+ 'U':["10001","10001","10001","10001","10001","10001","01110"],
+ 'V':["10001","10001","10001","10001","10001","01010","00100"],
+ 'W':["10001","10001","10001","10101","10101","11011","10001"],
+ 'X':["10001","10001","01010","00100","01010","10001","10001"],
+ 'Y':["10001","10001","01010","00100","00100","00100","00100"],
+ 'Z':["11111","00001","00010","00100","01000","10000","11111"]
+};
+
+const BLOCK_MATRIX = [
+  "00000000","01111110","01221110","01122110",
+  "01112310","01133310","01344410","00000000"
+];
+const blockCache = {};
+function mix(c1,c2,t){return [Math.round(c1[0]+(c2[0]-c1[0])*t),Math.round(c1[1]+(c2[1]-c1[1])*t),Math.round(c1[2]+(c2[2]-c1[2])*t)];}
+function rgb(a){return `rgb(${a[0]},${a[1]},${a[2]})`;}
+function getBlockCanvas(size, color) {
+  const key = size+"_"+color.join(",");
+  if (blockCache[key]) return blockCache[key];
+  const pal = {
+    '0': mix(color,[0,0,0],0.68),
+    '1': color,
+    '2': mix(color,[255,255,255],0.72),
+    '3': mix(color,[0,0,0],0.30),
+    '4': mix(color,[0,0,0],0.50)
+  };
+  const b = document.createElement("canvas");
+  b.width = 8; b.height = 8;
+  const bc = b.getContext("2d");
+  for (let y=0;y<8;y++) for (let x=0;x<8;x++) {
+    bc.fillStyle = rgb(pal[BLOCK_MATRIX[y][x]]);
+    bc.fillRect(x,y,1,1);
+  }
+  const s = document.createElement("canvas");
+  s.width = size; s.height = size;
+  const sc = s.getContext("2d");
+  sc.imageSmoothingEnabled = false;
+  sc.drawImage(b,0,0,size,size);
+  blockCache[key] = s;
+  return s;
+}
+
+let audioCtx = null;
+function initAudio() {
+  if (!audioCtx) {
+    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) {}
+  }
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+}
+function playSfx(freqs, dur=0.07, vol=0.22, square=true) {
+  if (!audioCtx) return;
+  const sr = audioCtx.sampleRate;
+  const total = Math.floor(sr * dur);
+  const buf = audioCtx.createBuffer(1, total, sr);
+  const data = buf.getChannelData(0);
+  const seg = Math.max(1, Math.floor(total / freqs.length));
+  for (let idx=0; idx<freqs.length; idx++) {
+    const f = freqs[idx];
+    let phase = 0;
+    for (let i=0;i<seg;i++) {
+      const g = idx*seg + i;
+      if (g >= total) break;
+      const env = Math.min(1, i/(sr*0.004)) * (1 - i/seg);
+      phase += f/sr;
+      const v = square ? (Math.sin(2*Math.PI*phase)>=0 ? 0.55 : -0.55) : Math.sin(2*Math.PI*phase);
+      data[g] = v * env * vol;
+    }
+  }
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf;
+  src.connect(audioCtx.destination);
+  src.start();
+}
+
+let board, score, lines, level, gameOver, paused, fallTimer, bag, piece, nextIdx, justLevelUp;
+let bestScore = Number(localStorage.getItem("tetris_best") || 0);
+
+function nextFromBag() {
+  if (!bag || bag.length===0) {
+    bag = [0,1,2,3,4,5,6];
+    for (let i=bag.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[bag[i],bag[j]]=[bag[j],bag[i]];}
+  }
+  return bag.pop();
+}
+function spawnPiece() {
+  const idx = nextFromBag();
+  nextIdx = nextFromBag();
+  bag.push(nextIdx);
+  const px = Math.floor((GRID_W - SHAPES[idx][0].length)/2);
+  piece = { shape: SHAPES[idx].map(r=>r.slice()), color: COLORS[idx], x: px, y: 0 };
+  fallTimer = 0;
+  if (collide(piece.x, piece.y, piece.shape)) gameOver = true;
+}
+function resetGame() {
+  board = Array.from({length:GRID_H},()=>Array(GRID_W).fill(0));
+  score = 0; lines = 0; level = 1; gameOver = false; paused = false;
+  fallTimer = 0; bag = []; justLevelUp = false;
+  spawnPiece();
+}
+function collide(px,py,shape) {
+  for (let y=0;y<shape.length;y++) for (let x=0;x<shape[y].length;x++) {
+    if (shape[y][x]) {
+      const bx=px+x, by=py+y;
+      if (bx<0 || bx>=GRID_W || by>=GRID_H) return true;
+      if (by>=0 && board[by][bx]) return true;
+    }
+  }
+  return false;
+}
+function lockPiece() {
+  for (let y=0;y<piece.shape.length;y++) for (let x=0;x<piece.shape[y].length;x++) {
+    if (piece.shape[y][x]) {
+      const bx=piece.x+x, by=piece.y+y;
+      if (by>=0 && by<GRID_H && bx>=0 && bx<GRID_W) board[by][bx] = piece.color;
+    }
+  }
+  let cleared = 0;
+  const nb = [];
+  for (const row of board) { if (row.every(v=>v)) cleared++; else nb.push(row); }
+  while (nb.length < GRID_H) nb.unshift(Array(GRID_W).fill(0));
+  board = nb;
+  const oldLevel = level;
+  if (cleared) {
+    score += [0,100,300,500,800][cleared] * level;
+    lines += cleared;
+    level = 1 + Math.floor(lines/10);
+    if (level > oldLevel) justLevelUp = true;
+  }
+  spawnPiece();
+}
+function move(dx) {
+  if (gameOver || paused) return false;
+  if (!collide(piece.x+dx, piece.y, piece.shape)) { piece.x += dx; return true; }
+  return false;
+}
+function rotate() {
+  if (gameOver || paused) return false;
+  const rows = piece.shape.length, cols = piece.shape[0].length;
+  const rot = Array.from({length:cols}, (_,x)=>Array.from({length:rows}, (_,y)=>piece.shape[rows-1-y][x]));
+  for (const off of [0,-1,1,-2,2]) {
+    if (!collide(piece.x+off, piece.y, rot)) { piece.x += off; piece.shape = rot; return true; }
+  }
+  return false;
+}
+function softDrop() {
+  if (gameOver || paused) return false;
+  if (!collide(piece.x, piece.y+1, piece.shape)) { piece.y++; score++; fallTimer = 0; return true; }
+  lockPiece(); return false;
+}
+function hardDrop() {
+  if (gameOver || paused) return;
+  let dist = 0;
+  while (!collide(piece.x, piece.y+1, piece.shape)) { piece.y++; dist++; }
+  score += dist*2;
+  lockPiece();
+}
+function fallInterval() { return Math.max(0.075, 0.45 - (level-1)*0.045); }
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+let W=0,H=0,DPR=1, layout={}, bgCanvas=null;
+let uiButtons = {};
+let sideButtons = {};
+
+function resize() {
+  DPR = window.devicePixelRatio || 1;
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = Math.floor(W*DPR);
+  canvas.height = Math.floor(H*DPR);
+  canvas.style.width = W+"px";
+  canvas.style.height = H+"px";
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.imageSmoothingEnabled = false;
+  computeLayout();
+  bgCanvas = makeSlateBg(W,H);
+  buildButtons();
+  buildSideButtons();
+}
+function computeLayout() {
+  const controls_h = Math.floor(H*0.17);
+  const margin = Math.floor(W*0.02);
+  const gap = Math.max(8, Math.floor(W*0.012));
+  const top_m = Math.max(10, Math.floor(H*0.012));
+  const side_w = Math.max(150, Math.min(Math.floor(W*0.285), Math.floor(W*0.32)));
+  const frame_pad = Math.max(5, Math.floor(W*0.009));
+  const main_h = H - controls_h - top_m - gap - frame_pad*2;
+  const avail_w = W - side_w - margin*2 - gap - frame_pad*2;
+  const cell = Math.max(16, Math.min(Math.floor(avail_w/GRID_W), Math.floor(main_h/GRID_H)));
+  const board_w = cell*GRID_W, board_h = cell*GRID_H;
+  const board_x = margin + frame_pad + Math.max(0, Math.floor((avail_w-board_w)/2));
+  const board_y = top_m + frame_pad + Math.max(0, Math.floor((main_h-board_h)/2));
+  const side_x = board_x + board_w + frame_pad + gap;
+  const side_w2 = W - side_x - margin;
+  layout = {
+    cell, frame_pad,
+    boardRect: {x:board_x, y:board_y, w:board_w, h:board_h},
+    side: {x:side_x, y:board_y, w:side_w2, h:board_h},
+    controls: {x:0, y:H-controls_h, w:W, h:controls_h},
+    margin, gap, W, H
+  };
+}
+function makeSlateBg(w,h) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const g = c.getContext("2d");
+  g.fillStyle = "rgb(12,16,26)";
+  g.fillRect(0,0,w,h);
+  const bw = Math.max(64, Math.floor(w/9));
+  const bh = Math.max(30, Math.floor(bw/2));
+  for (let y=0; y<Math.ceil(h/bh)+1; y++) {
+    const offset = (y%2===0) ? 0 : Math.floor(bw/2);
+    for (let x=-1; x<Math.ceil(w/bw)+1; x++) {
+      const bx = x*bw+offset, by = y*bh;
+      const shade = ((x*7 + y*13) % 5)*4;
+      g.fillStyle = `rgb(${36+shade},${48+shade},${78+shade})`;
+      g.fillRect(bx+2, by+2, bw-4, bh-4);
+      g.strokeStyle = `rgb(${74+shade},${94+shade},${136+shade})`; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(bx+2,by+2); g.lineTo(bx+bw-2,by+2); g.moveTo(bx+2,by+2); g.lineTo(bx+2,by+bh-2); g.stroke();
+      g.strokeStyle = `rgb(${22+shade},${30+shade},${50+shade})`;
+      g.beginPath(); g.moveTo(bx+2,by+bh-2); g.lineTo(bx+bw-2,by+bh-2); g.moveTo(bx+bw-2,by+2); g.lineTo(bx+bw-2,by+bh-2); g.stroke();
+    }
+  }
+  return c;
+}
+
+function textWidth(txt, scale) { return Math.max(0, txt.length*6*scale - scale); }
+function drawPixelText(g, txt, x, y, scale, color) {
+  g.fillStyle = color;
+  let cx = x;
+  for (const ch of txt.toUpperCase()) {
+    const glyph = FONT[ch] || FONT[' '];
+    for (let r=0;r<7;r++) for (let c=0;c<5;c++) {
+      if (glyph[r][c]==="1") g.fillRect(Math.round(cx+c*scale), Math.round(y+r*scale), Math.ceil(scale), Math.ceil(scale));
+    }
+    cx += 6*scale;
+  }
+}
+function drawPixelTextCenter(g, txt, cx, cy, scale, color) {
+  const w = textWidth(txt, scale), h = 7*scale;
+  drawPixelText(g, txt, cx - w/2, cy - h/2, scale, color);
+}
+
+function steppedPath(g, x,y,w,h,cut) {
+  const s = Math.max(1, Math.floor(cut/2)), c = cut;
+  g.beginPath();
+  g.moveTo(x+c,y); g.lineTo(x+w-c,y);
+  g.lineTo(x+w-c,y+s); g.lineTo(x+w-s,y+s);
+  g.lineTo(x+w-s,y+c); g.lineTo(x+w,y+c);
+  g.lineTo(x+w,y+h-c);
+  g.lineTo(x+w-s,y+h-c); g.lineTo(x+w-s,y+h-s);
+  g.lineTo(x+w-c,y+h-s); g.lineTo(x+w-c,y+h);
+  g.lineTo(x+c,y+h);
+  g.lineTo(x+c,y+h-s); g.lineTo(x+s,y+h-s);
+  g.lineTo(x+s,y+h-c); g.lineTo(x,y+h-c);
+  g.lineTo(x,y+c);
+  g.lineTo(x+s,y+c); g.lineTo(x+s,y+s);
+  g.lineTo(x+c,y+s);
+  g.closePath();
+}
+function drawBlackBox(g, rect, pressed) {
+  const cut = Math.max(4, Math.floor(Math.min(rect.w, rect.h)*0.10));
+  g.fillStyle = pressed ? PANEL_BG_PRESSED : PANEL_BG;
+  steppedPath(g, rect.x, rect.y, rect.w, rect.h, cut);
+  g.fill();
+  return {x:rect.x+8, y:rect.y+8, w:rect.w-16, h:rect.h-16};
+}
+function drawScoreBox(g, rect, label, value) {
+  const inner = drawBlackBox(g, rect, false);
+  const val = String(value);
+  const maxChars = Math.max(label.length, val.length);
+  const scale = Math.max(2, Math.min(
+    Math.floor((inner.w - Math.max(8, inner.w/10)) / Math.max(1, maxChars*6)),
+    Math.floor((inner.h - Math.max(8, inner.h/8)) / 16)
+  ));
+  const lw = textWidth(label, scale), lh = 7*scale;
+  const vw = textWidth(val, scale), vh = 7*scale;
+  const totalH = lh + scale*2 + vh;
+  const topY = inner.y + inner.h/2 - totalH/2;
+  drawPixelText(g, label, inner.x + inner.w/2 - lw/2, topY, scale, TEXT_GREEN);
+  drawPixelText(g, val, inner.x + inner.w/2 - vw/2, topY + lh + scale*2, scale, TEXT_GREEN);
+}
+function drawNextBox(g, rect, idx) {
+  const inner = drawBlackBox(g, rect, false);
+  const label = "NEXT";
+  const scale = Math.max(2, Math.min(Math.floor(inner.w/(label.length*6+4)), Math.floor(inner.h*0.22/7)));
+  const lw = textWidth(label, scale), lh = 7*scale;
+  drawPixelText(g, label, inner.x + inner.w/2 - lw/2, inner.y + Math.max(8, inner.h/18), scale, TEXT_GREEN);
+  const shape = SHAPES[idx], color = COLORS[idx];
+  const rows = shape.length, cols = shape[0].length;
+  const areaY = inner.y + lh + Math.max(14, inner.h/12);
+  const areaH = inner.y + inner.h - areaY - Math.max(8, inner.h/18);
+  const areaW = inner.w - Math.max(16, inner.w/10);
+  const mini = Math.max(10, Math.min(Math.floor(areaW/Math.max(1,cols)), Math.floor(areaH/Math.max(1,rows))));
+  const ox = inner.x + inner.w/2 - (cols*mini)/2;
+  const oy = areaY + (areaH - rows*mini)/2;
+  const spr = getBlockCanvas(mini, color);
+  for (let ry=0;ry<rows;ry++) for (let rx=0;rx<cols;rx++) {
+    if (shape[ry][rx]) g.drawImage(spr, Math.round(ox+rx*mini), Math.round(oy+ry*mini));
+  }
+}
+
+function buildButtons() {
+  const ctrl = layout.controls;
+  const btn_gap = Math.max(8, Math.floor(W*0.015));
+  const btn_size = Math.max(46, Math.floor(Math.min((ctrl.h - btn_gap*2)/2, W*0.17)));
+  const total_sq = btn_size*2 + btn_gap;
+  const sq_x = Math.floor((W - total_sq)/2);
+  const sq_y = ctrl.y + Math.floor((ctrl.h - total_sq)/2);
+  const bx = col => sq_x + col*(btn_size+btn_gap);
+  const by = row => sq_y + row*(btn_size+btn_gap);
+  uiButtons = {
+    left:   {x:bx(0), y:by(0), w:btn_size, h:btn_size, icon:"left",   repeat:true,  pressed:false, hold:0, didRepeat:false},
+    right:  {x:bx(1), y:by(0), w:btn_size, h:btn_size, icon:"right",  repeat:true,  pressed:false, hold:0, didRepeat:false},
+    rotate: {x:bx(0), y:by(1), w:btn_size, h:btn_size, icon:"rotate", repeat:false, pressed:false, hold:0},
+    down:   {x:bx(1), y:by(1), w:btn_size, h:btn_size, icon:"down",   repeat:false, pressed:false, hold:0, didHard:false}
+  };
+}
+function drawIconButton(g, b) {
+  const inner = drawBlackBox(g, b, b.pressed);
+  const cx = inner.x + inner.w/2, cy = inner.y + inner.h/2;
+  const s = Math.floor(Math.min(inner.w, inner.h)*0.34);
+  g.fillStyle = TEXT_GREEN; g.strokeStyle = TEXT_GREEN;
+  if (b.icon === "left") {
+    g.beginPath(); g.moveTo(cx+s, cy-s); g.lineTo(cx-s, cy); g.lineTo(cx+s, cy+s); g.closePath(); g.fill();
+  } else if (b.icon === "right") {
+    g.beginPath(); g.moveTo(cx-s, cy-s); g.lineTo(cx+s, cy); g.lineTo(cx-s, cy+s); g.closePath(); g.fill();
+  } else if (b.icon === "down") {
+    const s2 = Math.floor(s*0.85);
+    g.beginPath(); g.moveTo(cx-s2, cy-s2-4); g.lineTo(cx+s2, cy-s2-4); g.lineTo(cx, cy+2); g.closePath(); g.fill();
+    g.fillRect(cx-s2, cy+s2+4, s2*2, Math.max(4, Math.floor(s2/3)));
+  } else if (b.icon === "rotate") {
+    g.lineWidth = Math.max(4, Math.floor(s/4));
+    g.beginPath(); g.arc(cx, cy, s, 0.55, 5.4); g.stroke();
+    const ax = cx + Math.floor(s*0.55), ay = cy - Math.floor(s*0.88);
+    g.beginPath(); g.moveTo(ax-Math.floor(s/2), ay-Math.floor(s/3)); g.lineTo(ax+Math.floor(s/2), ay+Math.floor(s/5)); g.lineTo(ax-Math.floor(s/3), ay+Math.floor(s/2)); g.closePath(); g.fill();
+  }
+}
+
+function buildSideButtons() {
+  const side = layout.side;
+  const pad = Math.max(6, Math.floor(side.w*0.045));
+  const ix = side.x + pad, iw = side.w - pad*2;
+  const gap_v = Math.max(6, Math.floor(side.h*0.014));
+  const h_score = Math.floor(side.h*0.13), h_level = h_score, h_lines = h_score;
+  const h_next = Math.floor(side.h*0.25), h_btn = Math.floor(side.h*0.105);
+  let y = side.y;
+  const scoreRect = {x:ix, y, w:iw, h:h_score}; y += h_score + gap_v;
+  const levelRect = {x:ix, y, w:iw, h:h_level}; y += h_level + gap_v;
+  const linesRect = {x:ix, y, w:iw, h:h_lines}; y += h_lines + gap_v;
+  const nextRect = {x:ix, y, w:iw, h:h_next}; y += h_next + gap_v*2;
+  const pauseRect = {x:ix, y, w:iw, h:h_btn}; y += h_btn + gap_v;
+  const resetRect = {x:ix, y, w:iw, h:h_btn};
+  sideButtons = {scoreRect, levelRect, linesRect, nextRect, pauseRect, resetRect};
+}
+
+function drawGame() {
+  ctx.drawImage(bgCanvas, 0, 0, W, H);
+  const cell = layout.cell;
+  const boardRect = layout.boardRect;
+  const frame_pad = layout.frame_pad;
+  const outer = {x:boardRect.x-frame_pad, y:boardRect.y-frame_pad, w:boardRect.w+frame_pad*2, h:boardRect.h+frame_pad*2};
+
+  ctx.fillStyle = "rgba(8,10,18,0.88)";
+  ctx.fillRect(boardRect.x, boardRect.y, boardRect.w, boardRect.h);
+
+  ctx.strokeStyle = "rgb(225,220,205)"; ctx.lineWidth = frame_pad;
+  ctx.strokeRect(outer.x+frame_pad/2, outer.y+frame_pad/2, outer.w-frame_pad, outer.h-frame_pad);
+  ctx.strokeStyle = "rgb(20,20,20)"; ctx.lineWidth = 2;
+  ctx.strokeRect(outer.x-1, outer.y-1, outer.w+2, outer.h+2);
+
+  ctx.strokeStyle = "rgb(26,32,48)"; ctx.lineWidth = 1;
+  for (let x=1;x<GRID_W;x++) { ctx.beginPath(); ctx.moveTo(boardRect.x+x*cell+0.5, boardRect.y); ctx.lineTo(boardRect.x+x*cell+0.5, boardRect.y+boardRect.h); ctx.stroke(); }
+  for (let y=1;y<GRID_H;y++) { ctx.beginPath(); ctx.moveTo(boardRect.x, boardRect.y+y*cell+0.5); ctx.lineTo(boardRect.x+boardRect.w, boardRect.y+y*cell+0.5); ctx.stroke(); }
+
+  for (let y=0;y<GRID_H;y++) for (let x=0;x<GRID_W;x++) {
+    if (board[y][x]) ctx.drawImage(getBlockCanvas(cell, board[y][x]), boardRect.x+x*cell, boardRect.y+y*cell);
+  }
+  if (!gameOver) {
+    const spr = getBlockCanvas(cell, piece.color);
+    for (let y=0;y<piece.shape.length;y++) for (let x=0;x<piece.shape[y].length;x++) {
+      if (piece.shape[y][x]) ctx.drawImage(spr, boardRect.x+(piece.x+x)*cell, boardRect.y+(piece.y+y)*cell);
+    }
+  }
+
+  drawScoreBox(ctx, sideButtons.scoreRect, "SCORE", score);
+  drawScoreBox(ctx, sideButtons.levelRect, "LEVEL", level);
+  drawScoreBox(ctx, sideButtons.linesRect, "LINES", lines);
+  drawNextBox(ctx, sideButtons.nextRect, nextIdx);
+
+  const pr = sideButtons.pauseRect, rr = sideButtons.resetRect;
+  let pinner = drawBlackBox(ctx, pr, false);
+  let pscale = Math.max(2, Math.min(Math.floor((pinner.w-8)/(6*6)), Math.floor((pinner.h-6)/7)));
+  drawPixelTextCenter(ctx, paused ? "PLAY" : "PAUSE", pinner.x+pinner.w/2, pinner.y+pinner.h/2, pscale, TEXT_GREEN);
+  let rinner = drawBlackBox(ctx, rr, false);
+  let rscale = Math.max(2, Math.min(Math.floor((rinner.w-8)/(5*6)), Math.floor((rinner.h-6)/7)));
+  drawPixelTextCenter(ctx, "RESET", rinner.x+rinner.w/2, rinner.y+rinner.h/2, rscale, TEXT_GREEN);
+
+  if (paused && !gameOver) {
+    ctx.fillStyle = "rgba(0,0,0,0.82)";
+    ctx.fillRect(boardRect.x, boardRect.y+boardRect.h/2-boardRect.h/6, boardRect.w, boardRect.h/3);
+    drawPixelTextCenter(ctx, "PAUSED", boardRect.x+boardRect.w/2, boardRect.y+boardRect.h/2, Math.max(3, Math.floor(cell/5)), TEXT_GREEN);
+  }
+  if (gameOver) {
+    ctx.fillStyle = "rgba(0,0,0,0.88)";
+    ctx.fillRect(boardRect.x, boardRect.y+boardRect.h/2-boardRect.h/4, boardRect.w, boardRect.h/2);
+    const sc = Math.max(3, Math.floor(cell/5));
+    const sc2 = Math.max(2, Math.floor(cell/7));
+    const cx = boardRect.x+boardRect.w/2, cy = boardRect.y+boardRect.h/2;
+    drawPixelTextCenter(ctx, "GAME OVER", cx, cy-cell, sc, TEXT_GREEN);
+    drawPixelTextCenter(ctx, `BEST ${bestScore}`, cx, cy+cell, sc2, TEXT_GREEN);
+    drawPixelTextCenter(ctx, "PRESS RESET", cx, cy+cell*2, sc2, TEXT_GREEN);
+  }
+
+  for (const key of Object.keys(uiButtons)) drawIconButton(ctx, uiButtons[key]);
+}
+
+let activePointerId = null;
+let touchPos = {x:-1, y:-1};
+let elapsed = 0, lastMoveSfx = -1;
+
+function pointInRect(p, r) { return p.x>=r.x && p.x<=r.x+r.w && p.y>=r.y && p.y<=r.y+r.h; }
+function moveSfx() {
+  if (elapsed - lastMoveSfx >= MOVE_SFX_COOLDOWN) {
+    lastMoveSfx = elapsed;
+    playSfx([520], 0.035, 0.16);
+  }
+}
+function doMove(dx){ if (move(dx)) moveSfx(); }
+function doRotate(){ if (rotate()) playSfx([640,820],0.06,0.18); }
+function doDownTap(){ if (softDrop()) playSfx([520],0.035,0.16); }
+function doHardDrop(){ hardDrop(); playSfx([240,150],0.07,0.22); }
+function doReset(){
+  if (score > bestScore) { bestScore = score; localStorage.setItem("tetris_best", bestScore); }
+  resetGame();
+}
+function togglePause(){ if (!gameOver) paused = !paused; }
+
+canvas.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  initAudio();
+  if (activePointerId !== null) return;
+  activePointerId = e.pointerId;
+  touchPos = {x:e.clientX, y:e.clientY};
+  if (pointInRect(touchPos, sideButtons.pauseRect)) { togglePause(); return; }
+  if (pointInRect(touchPos, sideButtons.resetRect)) { doReset(); return; }
+  for (const k of Object.keys(uiButtons)) {
+    const b = uiButtons[k];
+    if (pointInRect(touchPos, b)) {
+      b.pressed = true; b.hold = 0; b.didRepeat = false; b.didHard = false;
+      if (k==="left") doMove(-1);
+      else if (k==="right") doMove(1);
+      else if (k==="rotate") doRotate();
+      else if (k==="down") doDownTap();
+      break;
+    }
+  }
+}, {passive:false});
+
+canvas.addEventListener("pointermove", e => {
+  if (e.pointerId === activePointerId) touchPos = {x:e.clientX, y:e.clientY};
+}, {passive:false});
+
+function releasePointer(e) {
+  if (e.pointerId !== activePointerId) return;
+  activePointerId = null;
+  for (const k of Object.keys(uiButtons)) {
+    const b = uiButtons[k];
+    b.pressed = false; b.didHard = false;
+  }
+}
+canvas.addEventListener("pointerup", releasePointer);
+canvas.addEventListener("pointercancel", releasePointer);
+
+window.addEventListener("keydown", e => {
+  initAudio();
+  if (e.key === "ArrowLeft") doMove(-1);
+  else if (e.key === "ArrowRight") doMove(1);
+  else if (e.key === "ArrowDown") doDownTap();
+  else if (e.key === "ArrowUp" || e.key === "x") doRotate();
+  else if (e.key === " ") { e.preventDefault(); doHardDrop(); }
+  else if (e.key === "p") togglePause();
+  else if (e.key === "r") doReset();
+});
+
+let lastTime = 0;
+function frame(ts) {
+  const dt = Math.min(0.05, (ts - lastTime)/1000 || 0);
+  lastTime = ts;
+  elapsed += dt;
+
+  if (activePointerId !== null) {
+    for (const k of ["left","right"]) {
+      const b = uiButtons[k];
+      if (b.pressed && pointInRect(touchPos, b)) {
+        b.hold += dt;
+        if (!b.didRepeat) {
+          if (b.hold >= DAS_DELAY) { b.didRepeat = true; b.hold = 0; if(k==="left") doMove(-1); else doMove(1); }
+        } else {
+          while (b.hold >= DAS_REPEAT) { b.hold -= DAS_REPEAT; if(k==="left") doMove(-1); else doMove(1); }
+        }
+      }
+    }
+    const db = uiButtons.down;
+    if (db.pressed && pointInRect(touchPos, db)) {
+      db.hold += dt;
+      if (db.hold >= HOLD_HARD_DROP && !db.didHard) { db.didHard = true; doHardDrop(); }
+    }
+  }
+
+  if (!gameOver && !paused) {
+    fallTimer += dt;
+    if (fallTimer >= fallInterval()) {
+      fallTimer = 0;
+      if (!collide(piece.x, piece.y+1, piece.shape)) piece.y++;
+      else lockPiece();
+    }
+  }
+  if (score > bestScore) { bestScore = score; localStorage.setItem("tetris_best", bestScore); }
+  if (justLevelUp) { justLevelUp = false; playSfx([523,659,784,1046],0.32,0.28,false); }
+
+  drawGame();
+  requestAnimationFrame(frame);
+}
+
+function setupPWA() {
+  const icon = document.createElement("canvas");
+  icon.width = 192; icon.height = 192;
+  const ig = icon.getContext("2d");
+  ig.fillStyle = "#0c101a"; ig.fillRect(0,0,192,192);
+  const cell = 36;
+  const blocks = [[2,2,[235,25,45]],[2,3,[235,25,45]],[2,4,[235,25,45]],[3,4,[235,25,45]]];
+  for (const [gx,gy,col] of blocks) ig.drawImage(getBlockCanvas(cell, col), gx*cell, gy*cell);
+  const iconUrl = icon.toDataURL("image/png");
+  const manifest = {
+    name: "Pixel Tetris",
+    short_name: "Tetris",
+    display: "fullscreen",
+    orientation: "portrait",
+    background_color: "#0c101a",
+    theme_color: "#0c101a",
+    start_url: ".",
+    icons: [{src: iconUrl, sizes: "192x192", type: "image/png"}]
+  };
+  const blob = new Blob([JSON.stringify(manifest)], {type:"application/json"});
+  const link = document.createElement("link");
+  link.rel = "manifest";
+  link.href = URL.createObjectURL(blob);
+  document.head.appendChild(link);
+}
+
+window.addEventListener("resize", resize);
+resize();
+resetGame();
+setupPWA();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
